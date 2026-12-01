@@ -1,20 +1,45 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
   buildPatternFile,
+  deleteChart,
   deletePattern,
   importPatternFile,
+  listCharts,
   listPatterns,
   listSessions,
   parsePatternFile,
+  saveChart,
   savePattern,
   saveSession,
 } from '../domain/persistence'
-import { buildNestedLace, buildSixStitchCheck } from '../domain/examples'
+import { buildNestedLace, buildSixStitchCheck, buildIntarsiaStripes } from '../domain/examples'
 import { confirmOperation, startSession } from '../domain/session'
 import { fingerprintPattern } from '../domain/pattern'
 
 beforeEach(async () => {
   for (const p of await listPatterns()) await deletePattern(p.id)
+  for (const c of await listCharts()) await deleteChart(c.id)
+})
+
+describe('intarsia chart persistence', () => {
+  it('保存并读回色图（含 grid / maxFloat）', async () => {
+    const chart = buildIntarsiaStripes()
+    await saveChart(chart)
+    const all = await listCharts()
+    const found = all.find((c) => c.id === chart.id)
+    expect(found).toBeTruthy()
+    expect(found?.grid).toEqual(chart.grid)
+    expect(found?.maxFloat).toBe(chart.maxFloat)
+    expect(found?.cols).toBe(4)
+  })
+
+  it('删除色图后不再列出', async () => {
+    const chart = buildIntarsiaStripes()
+    await saveChart(chart)
+    await deleteChart(chart.id)
+    const all = await listCharts()
+    expect(all.find((c) => c.id === chart.id)).toBeUndefined()
+  })
 })
 
 describe('IndexedDB persistence', () => {

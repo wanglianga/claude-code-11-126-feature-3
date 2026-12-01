@@ -1,11 +1,15 @@
 import type { KnitSession, Pattern, PatternNode, PatternRow, SessionStatus, StitchKind } from './types'
+import type { ColorChart } from './intarsia'
+import type { IntarsiaSession } from './intarsiaSession'
 import { genId, nowIso } from './util'
 
 const DB_NAME = 'lace-workbench'
-const DB_VERSION = 1
+const DB_VERSION = 2
 const PATTERN_STORE = 'patterns'
 const SESSION_STORE = 'sessions'
 const META_STORE = 'meta'
+const CHART_STORE = 'intarsia-charts'
+const INTARSIA_SESSION_STORE = 'intarsia-sessions'
 
 interface MetaRecord {
   key: string
@@ -41,6 +45,13 @@ export function openDatabase(): Promise<IDBDatabase | null> {
       if (!db.objectStoreNames.contains(META_STORE)) {
         db.createObjectStore(META_STORE, { keyPath: 'key' })
       }
+      if (!db.objectStoreNames.contains(CHART_STORE)) {
+        db.createObjectStore(CHART_STORE, { keyPath: 'id' })
+      }
+      if (!db.objectStoreNames.contains(INTARSIA_SESSION_STORE)) {
+        const store = db.createObjectStore(INTARSIA_SESSION_STORE, { keyPath: 'id' })
+        store.createIndex('chartId', 'chartId', { unique: false })
+      }
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => resolve(null)
@@ -67,6 +78,8 @@ function transactionDone(tx: IDBTransaction): Promise<void> {
 // ---- localStorage fallback (used only when IndexedDB is unavailable) ----
 const LS_PATTERNS = 'lace-workbench:patterns'
 const LS_SESSIONS = 'lace-workbench:sessions'
+const LS_CHARTS = 'lace-workbench:charts'
+const LS_INTARSIA = 'lace-workbench:intarsia-sessions'
 
 function lsRead<T>(key: string): T[] {
   try {
@@ -186,6 +199,80 @@ export async function writeMeta(key: string, value: unknown): Promise<void> {
   }
   const tx = db.transaction(META_STORE, 'readwrite')
   tx.objectStore(META_STORE).put({ key, value })
+  await transactionDone(tx)
+}
+
+// ---------------- Intarsia charts & sessions ----------------
+
+export async function listCharts(): Promise<ColorChart[]> {
+  const db = await openDatabase()
+  if (!db) return lsRead<ColorChart>(LS_CHARTS)
+  const tx = db.transaction(CHART_STORE, 'readonly')
+  const all = await requestToPromise(tx.objectStore(CHART_STORE).getAll() as IDBRequest<ColorChart[]>)
+  return all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+}
+
+export async function saveChart(chart: ColorChart): Promise<void> {
+  const record: ColorChart = { ...chart, updatedAt: chart.updatedAt || nowIso() }
+  const db = await openDatabase()
+  if (!db) {
+    const items = lsRead<ColorChart>(LS_CHARTS).filter((c) => c.id !== record.id)
+    lsWrite(LS_CHARTS, [record, ...items])
+    return
+  }
+  const tx = db.transaction(CHART_STORE, 'readwrite')
+  tx.objectStore(CHART_STORE).put(record)
+  await transactionDone(tx)
+}
+
+export async function deleteChart(id: string): Promise<void> {
+  const db = await openDatabase()
+  if (!db) {
+    lsWrite(
+      LS_CHARTS,
+      lsRead<ColorChart>(LS_CHARTS).filter((c) => c.id !== id),
+    )
+    return
+  }
+  const tx = db.transaction(CHART_STORE, 'readwrite')
+  tx.objectStore(CHART_STORE).delete(id)
+  await transactionDone(tx)
+}
+
+export async function listIntarsiaSessions(): Promise<IntarsiaSession[]> {
+  const db = await openDatabase()
+  if (!db) return lsRead<IntarsiaSession>(LS_INTARSIA)
+  const tx = db.transaction(INTARSIA_SESSION_STORE, 'readonly')
+  const all = await requestToPromise(
+    tx.objectStore(INTARSIA_SESSION_STORE).getAll() as IDBRequest<IntarsiaSession[]>,
+  )
+  return all.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+}
+
+export async function saveIntarsiaSession(session: IntarsiaSession): Promise<void> {
+  const record: IntarsiaSession = { ...session, updatedAt: session.updatedAt || nowIso() }
+  const db = await openDatabase()
+  if (!db) {
+    const items = lsRead<IntarsiaSession>(LS_INTARSIA).filter((s) => s.id !== record.id)
+    lsWrite(LS_INTARSIA, [record, ...items])
+    return
+  }
+  const tx = db.transaction(INTARSIA_SESSION_STORE, 'readwrite')
+  tx.objectStore(INTARSIA_SESSION_STORE).put(record)
+  await transactionDone(tx)
+}
+
+export async function deleteIntarsiaSession(id: string): Promise<void> {
+  const db = await openDatabase()
+  if (!db) {
+    lsWrite(
+      LS_INTARSIA,
+      lsRead<IntarsiaSession>(LS_INTARSIA).filter((s) => s.id !== id),
+    )
+    return
+  }
+  const tx = db.transaction(INTARSIA_SESSION_STORE, 'readwrite')
+  tx.objectStore(INTARSIA_SESSION_STORE).delete(id)
   await transactionDone(tx)
 }
 

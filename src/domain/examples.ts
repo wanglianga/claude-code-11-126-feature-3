@@ -1,3 +1,5 @@
+import type { ColorChart, ColorDef } from './intarsia'
+import { DEFAULT_COLORS } from './intarsia'
 import type { Pattern, PatternNode, PatternRow, StitchKind } from './types'
 import { genId, nowIso } from './util'
 
@@ -101,3 +103,104 @@ export const EXAMPLE_BUILDERS = {
 } as const
 
 export type ExampleKey = keyof typeof EXAMPLE_BUILDERS
+
+// ----------------------------------------------------------------------------
+// Intarsia colour-chart examples
+// ----------------------------------------------------------------------------
+
+const RED = DEFAULT_COLORS[0]
+const BLUE = DEFAULT_COLORS[1]
+
+function chartOf(
+  name: string,
+  grid: string[][],
+  maxFloat: number,
+  colors: ColorDef[] = DEFAULT_COLORS,
+): ColorChart {
+  const rows = grid.length
+  const cols = grid[0]?.length ?? 0
+  return {
+    id: genId('chart'),
+    name,
+    revision: 1,
+    rows,
+    cols,
+    grid,
+    colors,
+    maxFloat,
+    createdAt: nowIso(),
+    updatedAt: nowIso(),
+  }
+}
+
+/**
+ * Example A — blue/red blocks that first separate, then merge, then split again.
+ *
+ *   Row 1 (RS):  B B R R R R B B     blue split into two blocks (cols 1–2, 7–8)
+ *   Row 2 (WS):  B B R R R R B B
+ *   Row 3 (RS):  B B B B B B B B     blue merges into one block; red bobbins rest
+ *   Row 4 (WS):  B B R R R R B B     blue splits again
+ *
+ * With maxFloat = 3 this exercises: two same-colour (blue) bobbins that are NOT
+ * merged just because the colour matches; red bobbins resting untouched while
+ * they take no part in row 3; a red carry of exactly 3 columns (continue, at the
+ * limit); and a blue carry of 5 columns (> limit) that must cut and re-join.
+ */
+export function buildIntarsiaSplitMerge(): ColorChart {
+  const R = RED.id
+  const B = BLUE.id
+  const grid = [
+    [B, B, R, R, R, R, B, B],
+    [B, B, R, R, R, R, B, B],
+    [B, B, B, B, B, B, B, B],
+    [B, B, R, R, R, R, B, B],
+  ]
+  return chartOf('红蓝分离→合并→拆开', grid, 3)
+}
+
+/**
+ * Example B — float length exactly equals the limit vs one column over it.
+ *
+ * A single red stitch walks left one row at a time across a blue field, with
+ * maxFloat = 3:
+ *
+ *   Row 1 (RS):  red at column 9
+ *   Row 2 (WS):  red at column 6   → |9 − 6| = 3 == limit → CONTINUE (float 3)
+ *   Row 3 (RS):  red at column 2   → |6 − 2| = 4 >  limit → CUT + new bobbin
+ *
+ * The red bobbin is the isolated subject; the blue field shows the same idea is
+ * not special-cased to one colour.
+ */
+export function buildIntarsiaFloatLimit(): ColorChart {
+  const R = RED.id
+  const B = BLUE.id
+  const grid = [
+    [B, B, B, B, B, B, B, B, R, B, B, B],
+    [B, B, B, B, B, R, B, B, B, B, B, B],
+    [B, R, B, B, B, B, B, B, B, B, B, B],
+  ]
+  return chartOf('同色位置差＝上限 / 超上限', grid, 3)
+}
+
+/**
+ * Example C — a simple two-colour vertical stripe, for a quick smoke run.
+ */
+export function buildIntarsiaStripes(): ColorChart {
+  const R = RED.id
+  const B = BLUE.id
+  const grid = [
+    [R, R, B, B],
+    [R, R, B, B],
+    [R, R, B, B],
+    [R, R, B, B],
+  ]
+  return chartOf('红蓝条纹', grid, 6)
+}
+
+export const INTARSIA_EXAMPLE_BUILDERS = {
+  splitMerge: buildIntarsiaSplitMerge,
+  floatLimit: buildIntarsiaFloatLimit,
+  stripes: buildIntarsiaStripes,
+} as const
+
+export type IntarsiaExampleKey = keyof typeof INTARSIA_EXAMPLE_BUILDERS

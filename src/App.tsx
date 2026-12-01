@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KnitSession, Pattern, PatternAnalysis } from './domain/types'
+import type { ColorChart } from './domain/intarsia'
+import type { IntarsiaSession } from './domain/intarsiaSession'
 import { analyzePattern } from './domain/pattern'
-import { EXAMPLE_BUILDERS, type ExampleKey } from './domain/examples'
+import { EXAMPLE_BUILDERS, INTARSIA_EXAMPLE_BUILDERS, type ExampleKey, type IntarsiaExampleKey } from './domain/examples'
 import { clonePattern, sessionView, startSession, SessionError } from './domain/session'
 import {
   deletePattern,
   deleteSession,
   listPatterns,
   listSessions,
+  listCharts,
+  listIntarsiaSessions,
   readMeta,
   savePattern,
   saveSession,
+  saveChart,
+  saveIntarsiaSession,
   writeMeta,
   buildPatternFile,
   downloadPatternFile,
@@ -21,8 +27,15 @@ import { ChartPreview } from './components/ChartPreview'
 import { Workbench } from './components/Workbench'
 import { Library } from './components/Library'
 import { StitchGlyph } from './components/StitchGlyph'
+import { IntarsiaTab } from './components/IntarsiaTab'
 
-type Tab = 'edit' | 'preview' | 'knit' | 'library'
+type Tab = 'edit' | 'preview' | 'knit' | 'intarsia' | 'library'
+
+function cloneChart(chart: ColorChart): ColorChart {
+  const g = globalThis as { structuredClone?: <T>(v: T) => T }
+  if (typeof g.structuredClone === 'function') return g.structuredClone(chart)
+  return JSON.parse(JSON.stringify(chart)) as ColorChart
+}
 
 interface ToastState {
   message: string
@@ -32,6 +45,8 @@ interface ToastState {
 
 const LAST_PATTERN_KEY = 'last-pattern-id'
 const ACTIVE_SESSION_KEY = 'active-session-id'
+const ACTIVE_INTARSIA_KEY = 'active-intarsia-session-id'
+const CHART_LOADED_KEY = 'intarsia-chart-loaded'
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('edit')
@@ -41,6 +56,10 @@ export default function App() {
   const [draft, setDraft] = useState<Pattern | null>(null)
   const [dirty, setDirty] = useState(false)
   const [session, setSession] = useState<KnitSession | null>(null)
+  const [chart, setChart] = useState<ColorChart | null>(null)
+  const [chartDirty, setChartDirty] = useState(false)
+  const [intarsiaSession, setIntarsiaSession] = useState<IntarsiaSession | null>(null)
+  const [intarsiaSessions, setIntarsiaSessions] = useState<IntarsiaSession[]>([])
   const [previewRow, setPreviewRow] = useState(0)
   const [toast, setToast] = useState<ToastState | null>(null)
   const [booted, setBooted] = useState(false)
@@ -61,12 +80,27 @@ export default function App() {
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [ps, ss] = await Promise.all([listPatterns(), listSessions()])
+      const [ps, ss, cs, is] = await Promise.all([
+        listPatterns(),
+        listSessions(),
+        listCharts(),
+        listIntarsiaSessions(),
+      ])
       if (cancelled) return
       setPatterns(ps)
       setSessions(ss)
+      setIntarsiaSessions(is)
+      let loadedChart = cs[0] ?? null
+      if (!loadedChart) {
+        loadedChart = INTARSIA_EXAMPLE_BUILDERS.splitMerge()
+        await saveChart(loadedChart)
+      }
+      if (cancelled) return
+      setChart(cloneChart(loadedChart))
+      setChartDirty(false)
       const lastId = await readMeta<string>(LAST_PATTERN_KEY)
       const activeId = await readMeta<string>(ACTIVE_SESSION_KEY)
+      const activeIntarsiaId = await readMeta<string>(ACTIVE_INTARSIA_KEY)
       let pattern = ps.find((p) => p.id === lastId) ?? ps[0] ?? null
       if (!pattern) {
         pattern = EXAMPLE_BUILDERS.six()
@@ -77,6 +111,10 @@ export default function App() {
       setCurrentId(pattern.id)
       setDraft(clonePattern(pattern))
       setDirty(false)
+      const activeIntarsia = is.find((s) => s.id === activeIntarsiaId && s.status !== 'archived')
+      if (activeIntarsia) {
+        setIntarsiaSession(activeIntarsia)
+      }
       const activeSession = ss.find((s) => s.id === activeId && s.status !== 'archived')
       if (activeSession) {
         setSession(activeSession)
@@ -106,6 +144,22 @@ export default function App() {
       if (saveTimer.current) clearTimeout(saveTimer.current)
     }
   }, [session])
+
+  // ---- autosave active intarsia session ----
+  const intarsiaSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (!intarsiaSession) return
+    const id = intarsiaSession.id
+    if (intarsiaSaveTimer.current) clearTimeout(intarsiaSaveTimer.current)
+    intarsiaSaveTimer.current = setTimeout(() => {
+      void saveIntarsiaSession(intarsiaSession)
+      void writeMeta(ACTIVE_INTARSIA_KEY, id)
+      setIntarsiaSessions((prev) => [intarsiaSession, ...prev.filter((s) => s.id !== id)])
+    }, 250)
+    return () => {
+      if (intarsiaSaveTimer.current) clearTimeout(intarsiaSaveTimer.current)
+    }
+  }, [intarsiaSession])
 
   const persistDraft = useCallback(
     async (pattern: Pattern, options: { quiet?: boolean } = {}) => {
@@ -210,6 +264,42 @@ export default function App() {
     setTab('knit')
   }, [sessions])
 
+  // ---- intarsia callbacks ----
+  const changeChart = useCallback((next: ColorChart) => {
+    setChart(next)
+    setChartDirty(true)
+  }, [])
+
+  const saveChartDraft = useCallback(async () => {
+    if (!chart) return
+    await saveChart(chart)
+    await writeMeta(CHART_LOADED_KEY, chart.id)
+    setChartDirty(false)
+    notify('已保存嵌花色图')
+  }, [chart, notify])
+
+  const loadIntarsiaExample = useCallback(
+    async (key: IntarsiaExampleKey) => {
+      const next = INTARSIA_EXAMPLE_BUILDERS[key]()
+      await saveChart(next)
+      setChart(cloneChart(next))
+      setChartDirty(false)
+      notify(`已载入嵌花示例「${next.name}」`)
+    },
+    [notify],
+  )
+
+  const handleIntarsiaSessionChange = useCallback((next: IntarsiaSession) => {
+    setIntarsiaSession(next)
+  }, [])
+
+  const handleSessionsChange = useCallback(
+    (updater: (prev: IntarsiaSession[]) => IntarsiaSession[]) => {
+      setIntarsiaSessions(updater)
+    },
+    [],
+  )
+
   const handleSessionChange = useCallback((next: KnitSession) => {
     setSession(next)
   }, [])
@@ -263,6 +353,7 @@ export default function App() {
     { id: 'edit', label: '编辑花样' },
     { id: 'preview', label: '图解预览' },
     { id: 'knit', label: '逐针跟织', hint: session ? '●' : undefined },
+    { id: 'intarsia', label: '嵌花配色', hint: intarsiaSession && intarsiaSession.status === 'active' ? '●' : undefined },
     { id: 'library', label: '本地库' },
   ]
 
@@ -448,6 +539,22 @@ export default function App() {
             </div>
           )
         )}
+
+        {tab === 'intarsia' ? (
+          <IntarsiaTab
+            chart={chart}
+            onChangeChart={changeChart}
+            dirty={chartDirty}
+            onSaveChart={saveChartDraft}
+            sessions={intarsiaSessions}
+            session={intarsiaSession}
+            onSessionChange={handleIntarsiaSessionChange}
+            onSessionsChange={handleSessionsChange}
+            onLoadExample={(key) => void loadIntarsiaExample(key)}
+            onError={(m) => notify(m, 'error')}
+            onNotice={(m) => notify(m, 'info')}
+          />
+        ) : null}
 
         {tab === 'library' ? (
           <Library
